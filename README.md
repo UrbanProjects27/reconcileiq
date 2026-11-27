@@ -151,3 +151,6 @@ Vendor import templates contain seven columns: the four source columns plus GRN 
 
 
 Debit notes support **PRN** in manual entry, editing, spreadsheet imports and automatic sync. Its net DN-minus-CN amount appears under a dedicated PRN reconciliation head and in invoice exports, reducing invoice pending once. Customer/dashboard deductions and brand-filtered totals include PRN. PRN debit notes do not consume bank cash; the existing CN settlement workflow applies.
+
+
+Vendor Sales – Urban Purchase Reco uses an inclusive settlement range of **₹-50 to ₹50** (Vendor Sale amount minus GRN amount). Urban RTV DN – Vendor Sale return Reco retains its inclusive **₹-10 to ₹10** range. These rules apply to existing displayed rows, filters, counts, manual and bulk matching previews, imports, automatic sync and exports. Exact differences remain visible; settlement does not write off or change the source/matching amounts.

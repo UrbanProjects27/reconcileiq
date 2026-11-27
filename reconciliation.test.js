@@ -656,3 +656,13 @@ test('PRN debit notes save under their own invoice head and recalculate balances
   app.run("exportReport('Invoice Outstanding')");let csv=require('csv-parse/sync').parse(app.context.exportedCSV);assert.equal(csv[1][csv[0].indexOf('PRN')],'300');app.run("exportReport('Customer Outstanding')");csv=require('csv-parse/sync').parse(app.context.exportedCSV);assert.equal(csv[1][csv[0].indexOf('Other Deductions')],'300');
   app.run("state.debitNotes[0].creditNoteNumber='CN-PRN';state.debitNotes[0].creditNoteAmount=100;");assert.equal(app.run('allInvoices()[0].PRN'),200);assert.equal(app.run('allInvoices()[0].pending'),100);assert.equal(app.run('bankRows()[0].pendingToMatch'),300);
 });
+
+test('vendor sales settle inclusive fifty-rupee differences across filters, bulk preview and exports while RTV keeps ten rupees',()=>{
+  const app=workspace();for(const [type,limit] of [['vendorSales',50],['vendorRTV',10]]){
+    for(const [difference,status] of [[-limit,'Settled'],[limit,'Settled'],[-limit-0.01,'Unsettled'],[limit+0.01,'Unsettled'],[0,'Settled']]){
+      app.context.vendorRow={amount:1000,matchAmount:1000-difference};app.context.vendorType=type;assert.equal(app.run('window.ReconcileIQBank.vendorLedger(vendorRow,vendorType).status'),status);
+    }
+  }
+  app.run("state.vendorSales=[{id:'VS50',vendor:'Supplier',date:'2026-11-01',number:'SALE50',amount:1000,matchDate:'2026-11-27',matchNumber:'GRN50',matchAmount:950,status:'Unsettled'}];state.vendorRTV=[{id:'RTV50',vendor:'Supplier',date:'2026-11-01',number:'RTV50',amount:1000,matchDate:'2026-11-27',matchNumber:'CN50',matchAmount:950}];vendorLedgerView='vendorSales';vendorFilters.status='Settled';");assert.equal(app.run('vendorLedgerRows().length'),1);assert.equal(app.run('vendorLedgerRows()[0].difference'),50);app.run('exportVendorLedger()');assert.ok(app.context.exportedCSV.includes('Settled'));assert.ok(app.run('renderVendorLedger()').includes('through ₹50'));
+  app.context.pasted='Supplier\tSALE50\t2026-11-27\tGRN50\t1050';assert.equal(app.run("prepareVendorMatches(pasted,'vendorSales')[0].status"),'Settled');app.context.pasted='Supplier\tRTV50\t2026-11-27\tCN50\t1050';assert.equal(app.run("prepareVendorMatches(pasted,'vendorRTV')[0].status"),'Unsettled');app.run("vendorLedgerView='vendorRTV';vendorFilters.status='all'");assert.ok(app.run('renderVendorLedger()').includes('through ₹10'));
+});

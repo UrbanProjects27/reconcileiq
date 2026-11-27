@@ -195,3 +195,10 @@ test('PRN debit-note imports normalize casing and support CN differences and req
   const current=emptyState();current.invoices=[{id:'I-PRN',customer:'Buyer',date:'2026-11-01',amount:1000}];
   for(const type of ['PRN','prn']){const result=prepareImport({type:'debitNotes',rows:[['DN-PRN','Buyer','2026-11-27',300,'I-PRN',type,'C1','CN-PRN',100]],mapping:{id:0,customer:1,date:2,amount:3,invoice:4,type:5,customerCode:6,creditNoteNumber:7,creditNoteAmount:8},startRow:2,dateFormat:'iso'},current);assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.state.debitNotes[0].type,'PRN');assert.equal(require('./finance').debitNote(result.state.debitNotes[0]).difference,200);require('./lib/state').validateDebitFields(result.state,current);}
 });
+
+test('vendor imports and state validation use fifty rupees only for sales, including signed boundaries',()=>{
+  for(const type of ['vendorSales','vendorRTV'])for(const difference of [-50,-50.01,50,50.01,-10,10]){
+    const input={type,mapping:{vendor:0,date:1,number:2,amount:3,matchDate:4,matchNumber:5,matchAmount:6},startRow:2,dateFormat:'iso',rows:[['Supplier','2026-11-01','DOC',1000,'2026-11-27','MATCH',1000-difference]]};
+    const result=prepareImport(input,emptyState());assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.state[type][0].status,Math.abs(difference)<=(type==='vendorSales'?50:10)?'Settled':'Unsettled');assert.equal(result.state[type][0].difference,difference);assert.equal(result.state[type][0].amount,1000);
+  }
+});
