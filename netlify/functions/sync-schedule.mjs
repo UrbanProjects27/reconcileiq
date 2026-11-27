@@ -5,4 +5,5 @@ export default async()=>{
   try{await syncModule.createAutoSync({db}).dispatch(process.env.APP_ORIGIN || process.env.URL);}
   finally{await db.close();}
 };
-export const config={schedule:'*/15 * * * *'};
+// 10:00 AM and 2:00 PM Asia/Kolkata (UTC+05:30), daily.
+export const config={schedule:'30 4,8 * * *'};

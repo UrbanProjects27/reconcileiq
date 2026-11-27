@@ -71,3 +71,9 @@ test('Netlify adapter preserves compressed JSON requests and binary gzip respons
   const result=await handle(new Request(origin+'/api/state',{method:'PUT',headers:{Origin:origin,'Content-Type':'application/json',Cookie:cookie,'X-CSRF-Token':csrf},body:JSON.stringify({__reconcileiqGzip:gzipSync(JSON.stringify({revision:0,state})).toString('base64')})}),context);
   assert.equal(result.status,200);assert.equal(result.headers.get('content-encoding'),'gzip');const decoded=JSON.parse(gunzipSync(Buffer.from(await result.arrayBuffer())).toString('utf8'));assert.equal(decoded.state.invoices.length,10001);
 });
+
+test('production OneDrive schedule fires at 10 AM and 2 PM India time',async()=>{
+  const {config}=await import('./netlify/functions/sync-schedule.mjs');assert.equal(config.schedule,'30 4,8 * * *');
+  const format=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  assert.equal(format.format(new Date('2026-11-27T04:30:00Z')),'10:00');assert.equal(format.format(new Date('2026-11-27T08:30:00Z')),'14:00');
+});

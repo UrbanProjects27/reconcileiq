@@ -1,6 +1,6 @@
 const {test}=require('node:test');const assert=require('node:assert/strict');const fs=require('node:fs/promises');
 const {openDatabase,postgresSchema,qualifySql,initialize}=require('./lib/database');const {createUser}=require('./lib/auth');
-const {createAutoSync,signRun,verifyRun}=require('./lib/auto-sync');const {emptyState}=require('./lib/state');const {decodeState}=require('./lib/state-codec');
+const {createAutoSync,signRun,verifyRun,nextCheck}=require('./lib/auto-sync');const {emptyState}=require('./lib/state');const {decodeState}=require('./lib/state-codec');
 const config={name:'bank.csv',sheetName:'CSV',type:'bank',mapping:{ref:3,date:1,amount:4,customer:5,narration:2,bankName:0},startRow:2,dateFormat:'iso',invoiceRows:'single',headers:['Bank','Date','Narration','Transaction ID','Amount','Customer Name']};
 const header=config.headers.join(',');const row=(ref,amount=100,buyer='Buyer')=>`ICICI,2026-11-04,NEFT transfer,${ref},${amount},${buyer}`;
 async function fixture(t,engine){
@@ -74,10 +74,21 @@ for(const engine of ['sqlite','postgres']){
   });
   test(`sync queue leases, pause and version checks prevent duplicate or cancelled commits [${engine}]`,async t=>{
     const f=await fixture(t,engine);await f.service.dispatch('http://localhost');
-    assert.equal(Date.parse((await f.db.query('SELECT next_run_at FROM sync_sources'))[0].next_run_at)%900000,0);
+    const next=new Date((await f.db.query('SELECT next_run_at FROM sync_sources'))[0].next_run_at);assert.ok([4,8].includes(next.getUTCHours()));assert.equal(next.getUTCMinutes(),30);assert.equal(next.getUTCSeconds(),0);assert.ok(next.getTime()>Date.now());
     await f.due();await f.service.dispatch('http://localhost');assert.equal(f.queued.length,1);
     await f.service.control(f.user,'source-test','pause','http://localhost');await f.service.run(f.queued[0]);assert.equal((await f.state()).bank.length,0);
     await f.db.query('UPDATE sync_sources SET lease_until=$1 WHERE id=$2',['','source-test']);await f.service.control(f.user,'source-test','resume','http://localhost');await f.service.run(f.queued.at(-1));await f.service.run(f.queued.at(-1));assert.equal((await f.state()).bank.length,1);
     assert.equal((await f.db.query('SELECT revision FROM workspace WHERE id=1'))[0].revision,1);
   });
 }
+
+test('next automatic sync uses 10 AM and 2 PM IST daily across exact slots, overnight, month and year boundaries',()=>{
+  for(const [from,to] of [
+    ['2026-11-27T04:29:59.999Z','2026-11-27T04:30:00.000Z'],
+    ['2026-11-27T04:30:00.000Z','2026-11-27T08:30:00.000Z'],
+    ['2026-11-27T08:29:59.999Z','2026-11-27T08:30:00.000Z'],
+    ['2026-11-27T08:30:00.000Z','2026-11-28T04:30:00.000Z'],
+    ['2026-11-30T23:59:59.999Z','2026-12-01T04:30:00.000Z'],
+    ['2026-12-31T23:59:59.999Z','2027-01-01T04:30:00.000Z']
+  ])assert.equal(nextCheck(Date.parse(from)),to);
+});
