@@ -190,3 +190,8 @@ test('seven-column vendor imports create and update matching details, preserve b
     const negative=structuredClone(input);negative.rows[0][6]=-1;assert.equal(prepareImport(negative,emptyState()).canImport,false);
   }
 });
+
+test('PRN debit-note imports normalize casing and support CN differences and required-field validation',()=>{
+  const current=emptyState();current.invoices=[{id:'I-PRN',customer:'Buyer',date:'2026-11-01',amount:1000}];
+  for(const type of ['PRN','prn']){const result=prepareImport({type:'debitNotes',rows:[['DN-PRN','Buyer','2026-11-27',300,'I-PRN',type,'C1','CN-PRN',100]],mapping:{id:0,customer:1,date:2,amount:3,invoice:4,type:5,customerCode:6,creditNoteNumber:7,creditNoteAmount:8},startRow:2,dateFormat:'iso'},current);assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.state.debitNotes[0].type,'PRN');assert.equal(require('./finance').debitNote(result.state.debitNotes[0]).difference,200);require('./lib/state').validateDebitFields(result.state,current);}
+});

@@ -148,3 +148,6 @@ The common **Customer** filter above Dashboard and Invoice Register now retains 
 
 
 Vendor import templates contain seven columns: the four source columns plus GRN Date/number/amount (vendor sales), or Vendor CN Date/number/amount (RTV). Map the matching columns to import all seven fields together. Matching fields are optional as a complete group: provide all three to add or replace the match, including a zero amount if applicable; leave all three blank/unmapped to retain existing matching details. Partial matching fields reject the batch. Existing four-column imports and sync mappings remain supported. Status and difference are recalculated automatically.
+
+
+Debit notes support **PRN** in manual entry, editing, spreadsheet imports and automatic sync. Its net DN-minus-CN amount appears under a dedicated PRN reconciliation head and in invoice exports, reducing invoice pending once. Customer/dashboard deductions and brand-filtered totals include PRN. PRN debit notes do not consume bank cash; the existing CN settlement workflow applies.
