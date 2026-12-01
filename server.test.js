@@ -558,3 +558,13 @@ integrationTest('bulk delete is atomic, revision protected, admin only and ident
   const remaining=await request('/api/records/delete','POST',{entries,revision:1},admin);assert.equal(remaining.status,200);assert.equal(remaining.body.state.bank[0].status,'unmatched');
   assert.equal((await db.query('SELECT detail FROM audit_events WHERE action=$1',['record.deleted'])).length,2);assert.equal((await db.query('SELECT revision FROM workspace_snapshots')).length,2);
 });
+
+integrationTest('conditional workspace refresh reads only revision when unchanged and always checks authentication and buyer access',async(t,engine)=>{
+  const {request,login,db}=await fixture(t,engine);await createUser(db,{email:'poll-viewer@example.com',name:'Viewer',password,role:'viewer',mustChange:false,buyerGroupIds:['G1']});const viewer=await login('poll-viewer@example.com');const state=emptyState();state.buyerGroups=[{id:'G1',name:'Group',customers:['Allowed']}];state.invoices=[{id:'OWN',customer:'Allowed',date:'2026-11-01',amount:100},{id:'HIDDEN',customer:'Other',date:'2026-11-01',amount:200}];await db.query('UPDATE workspace SET revision=7,data=$1 WHERE id=1',[JSON.stringify(state)]);
+  const original=db.query,queries=[];db.query=async(sql,params)=>{queries.push(sql);return original(sql,params);};
+  assert.equal((await request('/api/state?revision=7')).status,401);queries.length=0;
+  const unchanged=await request('/api/state?revision=7','GET',undefined,viewer);assert.equal(unchanged.status,200);assert.deepEqual(unchanged.body,{revision:7,unchanged:true});assert.ok(queries.some(sql=>sql==='SELECT revision FROM workspace WHERE id=1'));assert.ok(!queries.some(sql=>/SELECT (?:revision,)?data FROM workspace/.test(sql)));assert.match(unchanged.headers.get('cache-control'),/no-store/);
+  const changed=await request('/api/state?revision=6','GET',undefined,viewer);assert.equal(changed.status,200);assert.equal(changed.body.state.invoices.length,1);assert.equal(changed.body.state.invoices[0].id,'OWN');assert.ok(!JSON.stringify(changed.body).includes('HIDDEN'));assert.equal((await request('/api/state','GET',undefined,viewer)).body.state.invoices.length,1);
+  for(const revision of ['-1','abc','1.5','2147483648',''])assert.equal((await request('/api/state?revision='+revision,'GET',undefined,viewer)).status,400);
+  await db.query('UPDATE app_users SET active=0 WHERE email=$1',['poll-viewer@example.com']);assert.equal((await request('/api/state?revision=7','GET',undefined,viewer)).status,401);
+});

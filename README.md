@@ -55,7 +55,7 @@ For forgotten passwords, choose **Forgot password?** on the sign-in page and sub
 
 Administrators can instead choose **Reset password → Set temporary password**. This signs the user out and requires a password change at the next sign-in. Use **Change password** for your own account; another administrator handles forgotten-password recovery. Reset requests and links are administrator managed: the app does not send reset emails automatically, and no email delivery provider is configured. Reset tokens and requests are private database records excluded from workspace backups and exports.
 
-Changes are acknowledged only after a successful database save. A stale revision is rejected instead of overwriting another user's changes. Form fields stay open for review and retry. Open pages check for updates every 30 seconds and when refocused, except while a modal is open. There is no offline editing mode.
+Changes are acknowledged only after a successful database save. A stale revision is rejected instead of overwriting another user's changes. Form fields stay open for review and retry. Active pages check for updates every two minutes using the saved revision, and check when refocused. Hidden tabs, tabs idle for ten minutes, and open forms pause automatic checks. There is no offline editing mode.
 
 ## Reconciliation
 
@@ -154,3 +154,10 @@ Debit notes support **PRN** in manual entry, editing, spreadsheet imports and au
 
 
 Vendor Sales – Urban Purchase Reco uses an inclusive settlement range of **₹-50 to ₹50** (Vendor Sale amount minus GRN amount). Urban RTV DN – Vendor Sale return Reco retains its inclusive **₹-10 to ₹10** range. These rules apply to existing displayed rows, filters, counts, manual and bulk matching previews, imports, automatic sync and exports. Exact differences remain visible; settlement does not write off or change the source/matching amounts.
+
+
+## Supabase usage controls
+
+Authenticated workspace refreshes use a revision-only query when the caller already has the current revision. The full workspace is read and returned only after a change; initial loading and explicit state reads remain available. Session, role and buyer-group checks still apply, and writes keep the existing optimistic revision checks. Active tabs poll every two minutes, hidden tabs make no automatic refresh requests, and tabs idle for ten minutes pause until user interaction. Focus/visibility resume checks are throttled and overlapping automatic checks are prevented. Manual Refresh shared data remains available.
+
+Completed sync-check history is retained for seven days; queued/processing checks are protected. The scheduled dispatcher also removes expired inactive import staging jobs and cascading chunks after their existing six-hour lifetime. Abandoned preparations older than sixteen minutes are marked failed and their temporary chunks removed, while active work is protected. Financial records, audit events, all 20 recovery snapshots, customer access and the 10 AM/2 PM IST sync schedule are preserved. Existing sync mappings are not removed as part of usage optimization.

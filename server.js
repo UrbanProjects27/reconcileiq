@@ -201,7 +201,17 @@ async function createApplication(options = {}) {
         if (route === '/api/onedrive/workbook' && method === 'GET') return json(response,200,await onedrive.workbook(url.searchParams.get('id') || ''));
         fail(404,'Not found.');
       }
-      if (route === '/api/state' && method === 'GET') {const current=await readWorkspace(db);return json(response,200,{revision:current.revision,state:customerAccess.filterState(current.state,session)});}
+      if (route === '/api/state' && method === 'GET') {
+        if(url.searchParams.has('revision')){
+          const supplied=url.searchParams.get('revision');
+          if(!/^(0|[1-9]\d*)$/.test(supplied) || !Number.isSafeInteger(Number(supplied)) || Number(supplied)>2147483647)fail(400,'A valid workspace revision is required.');
+          // Read only the small revision column for unchanged workspaces. This
+          // avoids transferring the entire TOAST/compressed payload from Postgres.
+          const [head]=await db.query('SELECT revision FROM workspace WHERE id=1');
+          if(head.revision===Number(supplied))return json(response,200,{revision:head.revision,unchanged:true});
+        }
+        const current=await readWorkspace(db);return json(response,200,{revision:current.revision,state:customerAccess.filterState(current.state,session)});
+      }
       if(/^\/api\/brand-claims\/[^/]+\/attachment$/.test(route) && method==='GET'){
         const id=decodeURIComponent(route.split('/')[3]),current=await readWorkspace(db);
         if(!(customerAccess.filterState(current.state,session).brandClaims || []).some(row=>row.id===id))fail(404,'Claim attachment not found.');
