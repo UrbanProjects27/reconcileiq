@@ -164,3 +164,6 @@ Completed sync-check history is retained for seven days; queued/processing check
 
 
 Debit notes also support **Provision**. Its treatment matches PQV: the DN-minus-CN adjustment is included under the invoice's PQV head, customer/dashboard PQV totals, brand allocation and invoice exports, with no additional deduction or bank cash consumption. The debit-note register retains the Provision label. Manual add/edit, spreadsheet imports and automatic sync accept the type; imports normalize casing. The usual CN settlement workflow applies.
+
+
+Debit-note Amount accepts positive and negative values for all supported debit-note types, including Provision, through manual add/edit, imports and automatic sync. Amounts must remain finite, non-zero, at least ₹0.01 in magnitude and within ±₹1 trillion. Invoice adjustment remains signed DN amount minus CN amount; a negative adjustment increases the invoice's pending balance and does not change allocated bank cash. The existing non-negative CN amount rule and CN-number settlement workflow continue to apply. Other registers retain their amount validation.

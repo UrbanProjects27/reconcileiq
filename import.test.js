@@ -207,3 +207,16 @@ test('Provision debit-note imports normalize casing, retain their type and pass 
   const current=emptyState();current.invoices=[{id:'I-PROV',customer:'Buyer',date:'2026-11-01',amount:1000}];
   for(const type of ['Provision','provision','PROVISION']){const input={type:'debitNotes',rows:[['DN-PROV','Buyer','2026-12-01',300,'I-PROV',type,'C1']],mapping:{id:0,customer:1,date:2,amount:3,invoice:4,type:5,customerCode:6},startRow:2,dateFormat:'iso'};const result=prepareImport(input,current);assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.state.debitNotes[0].type,'Provision');assert.equal(result.state.debitNotes[0].status,'Unsettled');assert.equal(require('./finance').debitNote(result.state.debitNotes[0]).difference,300);require('./lib/state').validateDebitFields(result.state,current);assert.equal(prepareImport(input,result.state).counts.skipped,1);}
 });
+
+test('signed debit notes import and validate for every type, while zero and invalid amounts remain blocked',()=>{
+  const current=emptyState();current.invoices=[{id:'I-SIGNED',customer:'Buyer',date:'2026-11-01',amount:1000}];const mapping={id:0,customer:1,date:2,amount:3,invoice:4,type:5,customerCode:6,creditNoteNumber:7,creditNoteAmount:8};
+  for(const type of ['PPV','PQV','CCOGS','TAXD','EPC','TDS194Q','PRN','Provision']){const input={type:'debitNotes',mapping,startRow:2,dateFormat:'iso',rows:[['DN-SIGNED','Buyer','2026-12-01','-250.25','I-SIGNED',type,'C1','CN-SIGNED',50]]};const result=prepareImport(input,current);assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.state.debitNotes[0].amount,-250.25);assert.equal(require('./finance').debitNote(result.state.debitNotes[0]).difference,-300.25);require('./lib/state').validateDebitFields(result.state,current);assert.equal(prepareImport(input,result.state).counts.skipped,1);
+    for(const value of [0,-0.001,-1000000000001]){const invalid=structuredClone(input);invalid.rows[0][3]=value;assert.equal(prepareImport(invalid,current).canImport,false);}
+    const negativeCN=structuredClone(input);negativeCN.rows[0][8]=-1;assert.equal(prepareImport(negativeCN,current).canImport,false);
+  }
+  for(const collection of ['returns','priceReturns','advice']){const bad=structuredClone(current);bad[collection]=[{id:'NEG',customer:'Buyer',date:'2026-12-01',invoice:'I-SIGNED',amount:-1,type:collection==='advice'?'Payment':collection==='returns'?'Qty return':'Price return',utr:'U',description:'Test'}];assert.throws(()=>require('./lib/state').validateState(bad),/amount/);}
+});
+
+test('negative debit-note support does not allow negative source invoice or bank receipt amounts',()=>{
+  for(const collection of ['invoices','bank']){const state=emptyState();state[collection]=[{id:'I',ref:'U',customer:'Buyer',date:'2026-12-01',amount:-100}];assert.throws(()=>require('./lib/state').validateState(state),/amount/);}
+});
