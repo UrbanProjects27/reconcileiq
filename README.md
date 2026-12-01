@@ -167,3 +167,6 @@ Debit notes also support **Provision**. Its treatment matches PQV: the DN-minus-
 
 
 Debit-note Amount accepts positive and negative values for all supported debit-note types, including Provision, through manual add/edit, imports and automatic sync. Amounts must remain finite, non-zero, at least ₹0.01 in magnitude and within ±₹1 trillion. Invoice adjustment remains signed DN amount minus CN amount; a negative adjustment increases the invoice's pending balance and does not change allocated bank cash. The existing non-negative CN amount rule and CN-number settlement workflow continue to apply. Other registers retain their amount validation.
+
+
+The invoice view labels Provision explicitly in reconciliation allocation and transaction history. Its allocation line is separated from the displayed PQV line, so amounts are not shown twice. PQV totals, reports and signed DN-minus-CN treatment remain unchanged. Provision entries whose net total is zero still show the Provision label. Genuine unclassified debit notes retain their Unknown label; no stored transaction types are rewritten for this display change.
