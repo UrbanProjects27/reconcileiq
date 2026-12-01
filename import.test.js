@@ -202,3 +202,8 @@ test('vendor imports and state validation use fifty rupees only for sales, inclu
     const result=prepareImport(input,emptyState());assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.state[type][0].status,Math.abs(difference)<=(type==='vendorSales'?50:10)?'Settled':'Unsettled');assert.equal(result.state[type][0].difference,difference);assert.equal(result.state[type][0].amount,1000);
   }
 });
+
+test('Provision debit-note imports normalize casing, retain their type and pass required-field validation',()=>{
+  const current=emptyState();current.invoices=[{id:'I-PROV',customer:'Buyer',date:'2026-11-01',amount:1000}];
+  for(const type of ['Provision','provision','PROVISION']){const input={type:'debitNotes',rows:[['DN-PROV','Buyer','2026-12-01',300,'I-PROV',type,'C1']],mapping:{id:0,customer:1,date:2,amount:3,invoice:4,type:5,customerCode:6},startRow:2,dateFormat:'iso'};const result=prepareImport(input,current);assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.state.debitNotes[0].type,'Provision');assert.equal(result.state.debitNotes[0].status,'Unsettled');assert.equal(require('./finance').debitNote(result.state.debitNotes[0]).difference,300);require('./lib/state').validateDebitFields(result.state,current);assert.equal(prepareImport(input,result.state).counts.skipped,1);}
+});
