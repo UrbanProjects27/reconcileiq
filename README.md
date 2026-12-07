@@ -180,3 +180,6 @@ Dashboard, Invoice Register, Customer Summary, Payment Advice, Bank Reconciliati
 
 
 Manual debit-note saves include the original entry opened in the form. Inside the existing workspace transaction, the server checks that entry against the latest saved DN, rechecks role/customer access, and applies only that DN to the current workspace. Unrelated saves or sync updates no longer cause a global revision conflict for this form. Changes to the same DN, deletion, or a duplicate new DN number remain conflicts; the form keeps its input for review. Status-only normalization does not cause a false conflict. Existing whole-workspace saves, imports, restore and deletion retain their global revision checks. Snapshots, validation and audit remain in the same transaction. No automatic overwrite or blind retry is used.
+
+
+Editing a debit note preselects its saved customer and linked original invoice. Equivalent customer names are matched ignoring case and outer whitespace; the form keeps the existing DN customer's spelling in its dropdown option. Switching between invoices for that buyer keeps a valid customer selection. Opening the form does not replace the stored customer code or change the saved invoice. Choosing a different buyer still clears the invoice to enforce same-customer linkage.
