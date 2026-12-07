@@ -11,7 +11,7 @@ const {createBulkImport}=require('./lib/bulk-import');
 const {createAutoSync}=require('./lib/auto-sync');
 const {createPasswordReset,revokePasswordResets}=require('./lib/password-reset');
 const {encodeState,decodeState,maxStateBytes}=require('./lib/state-codec');
-const {requireAdminForRemovals,requireAdminForOpeningEdits,requireVendorSourceUnchanged,deleteRecord,deleteRecords}=require('./lib/records');
+const {requireAdminForRemovals,requireAdminForOpeningEdits,requireVendorSourceUnchanged,deleteRecord,deleteRecords,saveDebitEdit}=require('./lib/records');
 const {validateAttachment}=require('./lib/claim-attachments');
 const customerAccess=require('./lib/customer-access');
 const {gzipSync,gunzipSync}=require('node:zlib');
@@ -237,7 +237,10 @@ async function createApplication(options = {}) {
         if (route === '/api/import') importer();
         if (route === '/api/records/delete') admin();
         let input = await body(request,route==='/api/import'?4*1024*1024:maxStateBytes);
+        const debitEdit=input.debitEdit===undefined?null:input.debitEdit;
+        if(input.debitEdit!==undefined && (route!=='/api/state' || !debitEdit || typeof debitEdit!=='object' || Array.isArray(debitEdit)))fail(400,'Debit-note edits must be saved through the workspace endpoint.');
         const claimAttachment=input.claimAttachment===undefined?null:validateAttachment(input.claimAttachment);
+        if(debitEdit && claimAttachment)fail(400,'Save a debit note separately from claim attachments.');
         if(claimAttachment && route!=='/api/state')fail(400,'Attachments must be saved with a claim.');
         if(route==='/api/import'){importAccess(session.role,input.type);if(input.jobId)customerAccess.requireSharedFileAccess(session);input=await bulk.project(session,input);}
         if (!Number.isSafeInteger(input.revision) || input.revision < 0 || input.revision>2147483647) fail(400,'A valid workspace revision is required.');
@@ -248,9 +251,9 @@ async function createApplication(options = {}) {
           const allowed=['/api/state','/api/import'].includes(route)?['admin','editor']:['admin'];
           if(!actor?.active || actor.must_change || !allowed.includes(actor.role))fail(403,'Your access changed. Sign in again before saving.');
           if(route==='/api/import')importAccess(actor.role,input.type);
-          if(previous.revision!==input.revision)fail(409,'Another user saved changes. Review the latest data and save again.');
+          if(!debitEdit && previous.revision!==input.revision)fail(409,'Another user saved changes. Review the latest data and save again.');
           let imported,deleted;const before=decodeState(previous.data);
-          if(route==='/api/state')next=customerAccess.mergeState(before,input.state,actor);
+          if(route==='/api/state')next=debitEdit?saveDebitEdit(before,next,debitEdit,actor):customerAccess.mergeState(before,input.state,actor);
           if(route==='/api/records/delete'){const result=input.entries===undefined?deleteRecord(before,input):deleteRecords(before,input);next=result.state;deleted=result.deleted;}
           if(route === '/api/import'){
             if(previous.revision!==input.revision)fail(409,'The workspace changed. Review a fresh import preview before saving.');
@@ -274,14 +277,14 @@ async function createApplication(options = {}) {
             validateBankCustomers(next,before);validateAdviceFields(next,before);validateReturnFields(next,before);validateDebitFields(next,before);
           }
           const encoded=encodeState(next);
-          const updated = await query('UPDATE workspace SET data=$1,revision=revision+1 WHERE id=1 AND revision=$2 RETURNING revision',[encoded,input.revision]);
+          const updated = await query('UPDATE workspace SET data=$1,revision=revision+1 WHERE id=1 AND revision=$2 RETURNING revision',[encoded,previous.revision]);
           if (!updated.length) fail(409,'Another user saved changes. Your input is still open; review the latest data and save again.');
           const revision = updated[0].revision;
           if(JSON.stringify(before.buyerGroups || [])!==JSON.stringify(next.buyerGroups || []))await query("DELETE FROM app_sessions WHERE user_id IN (SELECT id FROM app_users WHERE role <> $1 AND buyer_group_ids <> $2)",['admin','null']);
           await query('INSERT INTO workspace_snapshots(revision,data,created_at) VALUES($1,$2,$3) ON CONFLICT(revision) DO NOTHING',[previous.revision,previous.data,new Date().toISOString()]);
           await query('DELETE FROM workspace_snapshots WHERE revision < $1',[revision-(encoded.startsWith('gzip:')?20:100)]);
           if(imported)await bulk.imported(query,session,input.jobId);
-          await audit(query,session,deleted?'record.deleted':route === '/api/import'?'workspace.imported':route === '/api/restore' ? 'workspace.restored' : 'workspace.saved',{revision,changes:changeSummary(before,next),...(imported?{type:input.type,counts:imported.counts}:{}),...(deleted?{deleted}:{})});
+          await audit(query,session,deleted?'record.deleted':route === '/api/import'?'workspace.imported':route === '/api/restore' ? 'workspace.restored' : 'workspace.saved',{revision,changes:changeSummary(before,next),...(debitEdit?{debitNoteId:debitEdit.id,mergedFromRevision:input.revision}:{}),...(imported?{type:input.type,counts:imported.counts}:{}),...(deleted?{deleted}:{})});
           return {revision,state:customerAccess.filterState(next,actor),...(deleted?{deleted}:{})};
         });
         return json(response,200,result);
