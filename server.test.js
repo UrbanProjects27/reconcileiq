@@ -41,14 +41,17 @@ async function fixture(t, engine) {
   return {db,admin,request,login,base};
 }
 
-integrationTest('automatic sync history and controls allow editors and require CSRF',async(t,engine)=>{
+integrationTest('automatic sync history and controls are administrator-only and require CSRF',async(t,engine)=>{
   const {request,login,db,admin:owner}=await fixture(t,engine);const admin=await login();
   assert.equal((await request('/api/sync-sources')).status,401);
   assert.equal((await request('/api/sync-sources','GET',undefined,admin)).status,200);
   assert.equal((await request('/api/sync-sources','POST',{},admin,{'X-CSRF-Token':'wrong'})).status,403);
-  await db.query('UPDATE app_users SET role=$1 WHERE id=$2',['editor',owner.id]);
-  assert.equal((await request('/api/sync-sources','GET',undefined,admin)).status,200);
-  assert.equal((await request('/api/sync-sources','POST',{},admin)).status,400);
+  for(const role of ['editor','viewer']){
+    await db.query('UPDATE app_users SET role=$1 WHERE id=$2',[role,owner.id]);
+    assert.equal((await request('/api/sync-sources','GET',undefined,admin)).status,403);
+    assert.equal((await request('/api/sync-sources','POST',{},admin)).status,403);
+    for(const action of ['pause','resume','run'])assert.equal((await request('/api/sync-sources/00000000-0000-4000-8000-000000000000','POST',{action},admin)).status,403);
+  }
 });
 integrationTest('editors can import advice and debit notes but cannot import other registers or manage connections or deletions',async(t,engine)=>{
   const {request,login,db}=await fixture(t,engine);const user=await createUser(db,{email:'import-editor@example.com',name:'Editor',password,role:'editor',mustChange:false});const editor=await login(user.email);

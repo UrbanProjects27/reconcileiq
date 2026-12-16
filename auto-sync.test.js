@@ -19,42 +19,46 @@ test('automatic sync signatures cannot be replayed as bulk-import signatures',()
   const id=require('node:crypto').randomUUID(),key='1'.repeat(64);assert.equal(verifyRun(id,signRun(id,key),key),true);assert.equal(verifyRun(id,require('./lib/bulk-import').signature(id,key),key),false);assert.equal(verifyRun(id,'invalid',key),false);
 });
 for(const engine of ['sqlite','postgres']){
-  test(`empty vendor mappings can be enabled and approved editor copies synchronize all vendors [${engine}]`,async t=>{
-    const f=await fixture(t,engine),headers=['Vendor Name','Urban RTV Date','Urban RTV number','Urban RTV amount'],queued=[];let contents=headers.join(',');
-    const service=createAutoSync({db:f.db,env:{ONEDRIVE_TOKEN_KEY:'1'.repeat(64)},enqueue:async id=>queued.push(id),bulk:{get:async()=>({status:'ready',file_id:'vendor-empty',info:{name:'vendor.csv',sheets:[{key:'0',name:'CSV',rows:[headers]}]}}),project:async(user,input)=>({...input,rows:[],bulk:true})},onedrive:{sourceFile:async()=>({name:'vendor.csv',cTag:'test'}),downloadTo:async(id,filename)=>fs.writeFile(filename,contents)}});
-    const saved=await service.save(f.user,{jobId:'test',sheetKey:'0',type:'vendorRTV',mapping:{vendor:0,date:1,number:2,amount:3},startRow:2,dateFormat:'iso'},'http://localhost');await service.run(queued.at(-1));assert.equal((await service.list(f.user)).sources.find(source=>source.id===saved.id).status,'success');
-    const editor=await createUser(f.db,{email:'vendor-sync-editor@example.com',name:'Vendor editor',password:'Safe-sync-test-password',role:'editor',mustChange:false,buyerGroupIds:[]});contents+='\nVendor A,2026-11-01,RTV-A,1000\nVendor B,2026-11-01,RTV-B,2000';await service.save(editor,{approvedSourceId:saved.id},'http://localhost');await service.run(queued.at(-1));assert.equal((await f.state()).vendorRTV.length,2);
+  test(`only administrators can manage sync and legacy editor jobs cannot commit [${engine}]`,async t=>{
+    const f=await fixture(t,engine);
+    for(const role of ['editor','viewer']){
+      const user=await createUser(f.db,{email:role+'@example.com',name:role,password:'Safe-sync-test-password',role,mustChange:false});
+      await assert.rejects(()=>f.service.list(user),/administrators/);
+      await assert.rejects(()=>f.service.save(user,{approvedSourceId:'source-test'}),/administrators/);
+      for(const action of ['pause','resume','run'])await assert.rejects(()=>f.service.control(user,'source-test',action),/administrators/);
+    }
+    await f.service.dispatch('http://localhost');await f.db.query('UPDATE app_users SET role=$1 WHERE id=$2',['editor',f.user.id]);
+    await f.service.run(f.queued[0]);assert.equal((await f.state()).bank.length,0);
+    assert.match((await f.db.query('SELECT error FROM sync_runs'))[0].error,/administrators/);
   });
-  test(`vendor sync accepts header-only sources, adds rows later and preserves GRN values on source changes [${engine}]`,async t=>{
-    const f=await fixture(t,engine),headers=['Vendor Name','Vendor Sale Invoice Date','Vendor Sale invoice number','Vendor Sale amount'];
-    const vendor={...config,type:'vendorSales',name:'vendor.csv',headers,mapping:{vendor:0,date:1,number:2,amount:3}};await f.db.query('UPDATE sync_sources SET config=$1 WHERE id=$2',[JSON.stringify(vendor),'source-test']);
-    f.change(headers.join(','),'empty-vendor');await f.run();assert.equal((await f.service.list(f.user)).sources[0].status,'success');assert.equal((await f.service.list(f.user)).runs[0].summary.counts.added,0);
-    f.change(headers.join(',')+'\nVendor A,2026-11-01,V-1,1000','new-vendor');await f.run();let state=await f.state();assert.equal(state.vendorSales.length,1);
-    Object.assign(state.vendorSales[0],{matchDate:'2026-11-14',matchNumber:'GRN-1',matchAmount:995});await f.db.query('UPDATE workspace SET data=$1 WHERE id=1',[JSON.stringify(state)]);
-    f.change(headers.join(',')+'\nVendor A,2026-11-01,V-1,1100','changed-vendor');await f.run();state=await f.state();assert.equal(state.vendorSales[0].matchAmount,995);assert.equal(state.vendorSales[0].difference,105);assert.equal((await f.service.list(f.user)).runs[0].summary.counts.updated,1);
+  test(`automatic sync rejects vendor registers, copied mappings and mismatched filenames [${engine}]`,async t=>{
+    const f=await fixture(t,engine),input={jobId:'test',sheetKey:'0',...config};
+    for(const type of ['vendorSales','vendorRTV','debitNotes','customerTerms','priceReturns','advice'])await assert.rejects(()=>f.service.save(f.user,{...input,type}),/only bank, sales and returns/);
+    await assert.rejects(()=>f.service.save(f.user,{approvedSourceId:'source-test'}),/no longer supported/);
+    await assert.rejects(()=>f.service.save(f.user,{...input,type:'invoices'}),/Use bank.xlsx/);
+    await f.db.query('UPDATE sync_sources SET config=$1 WHERE id=$2',[JSON.stringify({...config,approvedSourceId:'legacy'}),'source-test']);
+    assert.equal((await f.service.dispatch('http://localhost')).queued,0);
+    await f.db.query('UPDATE sync_sources SET config=$1 WHERE id=$2',[JSON.stringify({...config,type:'vendorSales'}),'source-test']);
+    assert.equal((await f.service.dispatch('http://localhost')).queued,0);
   });
-  test(`editors manage automatic sync and buyer-group editors sync only approved customer rows [${engine}]`,async t=>{
-    const f=await fixture(t,engine);const initial=emptyState();initial.invoices=[{id:'PRIVATE',customer:'Other',date:'2026-11-01',amount:300}];initial.buyerGroups=[{id:'G',name:'Buyer group',customers:['Buyer']}];await f.db.query('UPDATE workspace SET data=$1 WHERE id=1',[JSON.stringify(initial)]);
-    const editor=await createUser(f.db,{email:'scoped-sync@example.com',name:'Editor',password:'Safe-sync-test-password',role:'editor',mustChange:false,buyerGroupIds:['G']});
-    f.change(header+'\n'+row('OWN',100,'Buyer')+'\n'+row('PRIVATE-RECEIPT',200,'Other'),'v2');
-    await assert.rejects(()=>f.service.save(editor,{jobId:'test',type:'bank'},'http://localhost'),/approved mapping/);
-    const saved=await f.service.save(editor,{approvedSourceId:'source-test'},'http://localhost');await f.service.run(f.queued.at(-1));
-    const state=await f.state();assert.equal(state.bank.length,1);assert.equal(state.bank[0].ref,'OWN');assert.equal(state.invoices[0].id,'PRIVATE');
-    const listing=await f.service.list(editor);assert.equal(listing.sources.length,1);assert.equal(listing.sources[0].id,saved.id);assert.equal(listing.templates.length,1);assert.equal(listing.runs[0].summary.counts.added,1);assert.ok(!JSON.stringify(listing).includes('PRIVATE-RECEIPT'));
-    await assert.rejects(()=>f.service.control(editor,'source-test','pause','http://localhost'),/only your buyer-group/);
-    await f.service.control(editor,saved.id,'pause','http://localhost');await f.service.control(editor,saved.id,'resume','http://localhost');await f.service.run(f.queued.at(-1));assert.equal((await f.state()).bank.length,1);
-    const expanded=await f.state();expanded.buyerGroups[0].customers.push('Other');await f.db.query('UPDATE workspace SET data=$1 WHERE id=1',[JSON.stringify(expanded)]);
-    await f.db.query('UPDATE sync_sources SET next_run_at=$1 WHERE id=$2',['2000-01-01',saved.id]);await f.service.dispatch('http://localhost',saved.id);await f.service.run(f.queued.at(-1));assert.equal((await f.state()).bank.length,2);
-    const narrowed=await f.state();narrowed.buyerGroups[0].customers=['Buyer'];await f.db.query('UPDATE workspace SET data=$1 WHERE id=1',[JSON.stringify(narrowed)]);assert.equal((await f.service.list(editor)).runs.some(r=>r.summary.counts?.added===1 && r.summary.scopedHash!==(listing.runs[0].summary.scopedHash)),false);
-    await f.db.query('UPDATE app_users SET role=$1 WHERE id=$2',['editor',f.user.id]);assert.equal((await f.service.list(f.user)).sources.length,2);await f.service.control(f.user,'source-test','run','http://localhost');await f.service.run(f.queued.at(-1));assert.equal((await f.state()).bank.length,2);
-    await f.db.query('UPDATE sync_sources SET version=$1 WHERE id=$2',['changed','source-test']);await f.service.control(editor,saved.id,'run','http://localhost');await f.service.run(f.queued.at(-1));assert.match((await f.service.list(editor)).runs[0].error,/approved mapping changed/);
+  test(`mapping slots are shared across file IDs and limited to three register types [${engine}]`,async t=>{
+    const f=await fixture(t,engine);let name='bank.csv',file='replacement';
+    const service=createAutoSync({db:f.db,env:{ONEDRIVE_TOKEN_KEY:'1'.repeat(64)},enqueue:async()=>{},bulk:{get:async()=>({status:'ready',file_id:file,info:{name,sheets:[{key:'0',name:'CSV',rows:[config.headers]}]}}),project:async()=>({type:'bank',mapping:config.mapping,startRow:2,dateFormat:'iso',rows:[['ICICI','2026-11-04','NEFT','SYNC-1',100,'Buyer']]})}});
+    for(const type of ['bank','invoices','returns']){name={bank:'bank.csv',invoices:'sales.xlsx',returns:'returns.xlsx'}[type];const saved=await service.save(f.user,{...config,type,sheetKey:'0'},'http://localhost');if(type==='bank')assert.equal(saved.id,'source-test');}
+    file='another-file';name='bank.xlsx';assert.equal((await service.save(f.user,{...config,sheetKey:'0'},'http://localhost')).id,'source-test');
+    const sources=await f.db.query('SELECT file_id,config FROM sync_sources');assert.equal(sources.length,3);assert.equal(new Set(sources.map(s=>JSON.parse(s.config).type)).size,3);assert.equal(sources.find(s=>JSON.parse(s.config).type==='bank').file_id,'another-file');
+  });
+  test(`worker rechecks admin access after downloading and preserves financial data on revocation [${engine}]`,async t=>{
+    const f=await fixture(t,engine),queued=[];
+    const service=createAutoSync({db:f.db,env:{ONEDRIVE_TOKEN_KEY:'1'.repeat(64)},enqueue:async id=>queued.push(id),onedrive:{sourceFile:async()=>({name:'bank.csv',cTag:'v1'}),downloadTo:async(id,filename)=>{await fs.writeFile(filename,header+'\n'+row('BLOCKED'));await f.db.query('UPDATE app_users SET role=$1 WHERE id=$2',['editor',f.user.id]);}}});
+    await service.dispatch('http://localhost');await service.run(queued[0]);assert.equal((await f.state()).bank.length,0);assert.equal((await f.db.query('SELECT revision FROM workspace'))[0].revision,0);assert.match((await f.db.query('SELECT error FROM sync_runs'))[0].error,/administrators/);
   });
   test(`saving sync mappings validates fields, reuses the file mapping and invalidates stale versions [${engine}]`,async t=>{
     const f=await fixture(t,engine);const input={jobId:'test-job',sheetKey:'0',...config,mapping:{...config.mapping,unknownField:99999999}};
     const saved=await f.service.save(f.user,input,'http://localhost');assert.equal(saved.id,'source-test');
     assert.equal((await f.service.list(f.user)).sources.length,1);assert.equal((await f.service.list(f.user)).sources[0].config.mapping.unknownField,undefined);
     await f.service.run(f.queued.at(-1));assert.equal((await f.state()).bank.length,1);
-    await assert.rejects(()=>f.service.save(f.user,{...input,type:'advice'},'http://localhost'),/stable document/);
+    await assert.rejects(()=>f.service.save(f.user,{...input,type:'advice'},'http://localhost'),/only bank, sales and returns/);
     await assert.rejects(()=>f.service.save(f.user,{...input,mapping:{date:1,amount:4,customer:5}},'http://localhost'),/Map Bank reference/);
   });
   test(`automatic bank sync imports new rows, skips duplicate files and reviews changes without overwriting allocations [${engine}]`,async t=>{
@@ -70,7 +74,7 @@ for(const engine of ['sqlite','postgres']){
     assert.equal((await f.state()).bank.length,1);assert.match((await f.service.list(f.user)).runs[0].error,/headers changed/);
     f.change(header+'\n'+row('SYNC-2',0),'v3');await f.run();assert.equal((await f.state()).bank.length,1);assert.equal((await f.service.list(f.user)).runs[0].status,'failed');
     f.change(header+'\n'+row('SYNC-2',50),'v4');await f.run();assert.equal((await f.state()).bank.length,2);
-    await f.db.query('UPDATE app_users SET role=$1 WHERE id=$2',['viewer',f.user.id]);f.change(header+'\n'+row('SYNC-3'),'v5');await f.run();assert.equal((await f.state()).bank.length,2);await assert.rejects(()=>f.service.list(f.user),/no longer has access/);assert.match((await f.db.query('SELECT error FROM sync_runs ORDER BY created_at DESC LIMIT 1'))[0].error,/no longer has access/);
+    await f.db.query('UPDATE app_users SET role=$1 WHERE id=$2',['viewer',f.user.id]);f.change(header+'\n'+row('SYNC-3'),'v5');await f.run();assert.equal((await f.state()).bank.length,2);await assert.rejects(()=>f.service.list(f.user),/administrators/);assert.equal(f.queued.length,4);
   });
   test(`sync queue leases, pause and version checks prevent duplicate or cancelled commits [${engine}]`,async t=>{
     const f=await fixture(t,engine);await f.service.dispatch('http://localhost');

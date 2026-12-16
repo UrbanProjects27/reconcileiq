@@ -172,11 +172,11 @@ async function createApplication(options = {}) {
         return json(response,200,resetAction[2]==='reset-link'?await passwordReset.issue(session,resetAction[1],origin):await passwordReset.temporary(session,resetAction[1],input.password));
       }
       if(route==='/api/sync-sources'){
-        importer();if(method==='GET')return json(response,200,await autoSync.list(session));
+        admin();if(method==='GET')return json(response,200,await autoSync.list(session));
         if(method==='POST'){const input=await body(request);const origin=new URL(configuredOrigin || `http://${request.headers.host}`).origin;return json(response,202,await autoSync.save(session,input,origin));}
       }
       if(/^\/api\/sync-sources\/[a-f0-9-]{36}$/i.test(route) && method==='POST'){
-        importer();const input=await body(request);const origin=new URL(configuredOrigin || `http://${request.headers.host}`).origin;
+        admin();const input=await body(request);const origin=new URL(configuredOrigin || `http://${request.headers.host}`).origin;
         return json(response,202,await autoSync.control(session,route.split('/').pop(),input.action,origin));
       }
       if(route==='/api/import-jobs'){
