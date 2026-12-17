@@ -598,3 +598,13 @@ integrationTest('DN row saves merge unrelated revisions while protecting the sam
   const ordinary=await request('/api/state','PUT',{state:opened.state,revision:0},editor);assert.equal(ordinary.status,409);
   const [snapshot]=await db.query('SELECT data FROM workspace_snapshots WHERE revision=1');assert.ok(require('./lib/state-codec').decodeState(snapshot.data).invoices[0].remarks);const audited=await db.query('SELECT detail FROM audit_events WHERE action=$1',['workspace.saved']);assert.ok(audited.some(row=>JSON.parse(row.detail).debitNoteId==='D-ROW'));
 });
+
+
+integrationTest('editors can create and import negative advice while buyer and net bank limits remain enforced',async(t,engine)=>{
+  const {request,login,db}=await fixture(t,engine);await createUser(db,{email:'signed-advice@example.com',name:'Editor',password,role:'editor',mustChange:false});const editor=await login('signed-advice@example.com'),initial=emptyState();initial.invoices=[{id:'I',customer:'Buyer',date:'2026-12-01',amount:2000},{id:'OTHER',customer:'Other',date:'2026-12-01',amount:2000}];initial.bank=[{ref:'U',customer:'Buyer',date:'2026-12-01',amount:1000,status:'matched'}];initial.advice=[{id:'P',customer:'Buyer',invoice:'I',date:'2026-12-01',type:'Payment',amount:1000,utr:'U',description:'Original'}];await db.query('UPDATE workspace SET data=$1 WHERE id=1',[JSON.stringify(validateState(initial))]);
+  const next=structuredClone(initial);next.advice.push({...initial.advice[0],id:'REV',amount:-250});const saved=await request('/api/state','PUT',{state:next,revision:0},editor);assert.equal(saved.status,200,JSON.stringify(saved.body));assert.equal(require('./finance').rows(saved.body.state)[0].pendingToMatch,250);
+  const input={type:'advice',revision:1,mapping:{customer:0,invoice:1,type:2,amount:3,description:4,utr:5},rows:[['Buyer','I','Payment',-50,'Imported reversal','U'],['Buyer','I','EPC',-25,'Deduction reversal','U']],startRow:2,dateFormat:'iso'};const imported=await request('/api/import','POST',input,editor);assert.equal(imported.status,200,JSON.stringify(imported.body));assert.equal(require('./finance').rows(imported.body.state)[0].pendingToMatch,300);
+  const bad=structuredClone(imported.body.state);bad.advice.push({...initial.advice[0],id:'TOO-MUCH',amount:300.01});assert.equal((await request('/api/state','PUT',{state:bad,revision:2},editor)).status,400);
+  bad.advice.at(-1).amount=-10;bad.advice.at(-1).customer='Other';bad.advice.at(-1).invoice='OTHER';assert.equal((await request('/api/state','PUT',{state:bad,revision:2},editor)).status,400);
+  bad.advice.pop();bad.advice.push({...initial.advice[0],id:'ZERO',amount:0});assert.equal((await request('/api/state','PUT',{state:bad,revision:2},editor)).status,400);
+});

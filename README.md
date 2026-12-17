@@ -183,3 +183,5 @@ Manual debit-note saves include the original entry opened in the form. Inside th
 
 
 Editing a debit note preselects its saved customer and linked original invoice. Equivalent customer names are matched ignoring case and outer whitespace; the form keeps the existing DN customer's spelling in its dropdown option. Switching between invoices for that buyer keeps a valid customer selection. Opening the form does not replace the stored customer code or change the saved invoice. Choosing a different buyer still clears the invoice to enforce same-customer linkage.
+
+Payment advice accepts non-zero positive or negative amounts, including bulk imports. Negative Payment reverses cash allocation, increases bank pending to match and increases invoice pending. Negative deductions reverse their respective invoice heads without using bank cash. Fully matched receipts remain selectable in the advice form for reversals. Net Payment allocations may not increase an existing bank over-allocation. Same-customer and invoice checks remain in effect.

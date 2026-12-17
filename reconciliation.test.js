@@ -472,10 +472,10 @@ test('EPC settles the invoice as a deduction while bank matching uses cash only 
   app.run("dashboardBrand='brand:a'");assert.equal(app.run('dashboardData().invoices[0].EPC'),80);assert.equal(app.run('totals(dashboardData().invoices).pending'),0);
   await app.run('matchEligible()');assert.equal(app.run('state.bank[0].status'),'matched');assert.equal(app.run('state.bank[0].amount'),900);
 });
-test('EPC entry can use a matched receipt without offering that receipt for another cash Payment',async()=>{
+test('matched receipts remain selectable for reversals while positive cash is capacity checked',async()=>{
   const app=workspace();app.run(`showToast=()=>{};state.invoices=[{id:'I',customer:'Buyer',date:today,amount:1000}];state.returns=[];state.priceReturns=[];state.advice=[{id:'P',invoice:'I',customer:'Buyer',date:today,type:'Payment',amount:900,utr:'U'}];state.bank=[{ref:'U',customer:'Buyer',date:today,amount:900,status:'matched'}];openAdvice();`);
   assert.equal(app.run('availableBankReceipts().length'),0);app.element('advType').value='EPC';app.element('advType').onchange();assert.ok(app.element('advUtr').innerHTML.includes('value="U"'));
-  app.element('advUtr').value='U';app.element('advUtr').onchange();app.element('advInvoice').value='I';app.element('advType').value='Payment';app.element('advType').onchange();assert.equal(app.element('advUtr').value,'');assert.equal(app.element('advInvoice').value,'');
+  app.element('advUtr').value='U';app.element('advUtr').onchange();app.element('advInvoice').value='I';app.element('advType').value='Payment';app.element('advType').onchange();assert.equal(app.element('advUtr').value,'U');assert.equal(app.element('advInvoice').value,'I');
   app.element('advType').value='EPC';app.element('advType').onchange();app.element('advUtr').value='U';app.element('advUtr').onchange();app.element('advInvoice').value='I';app.element('advAmount').value='100';app.element('advDescription').value='EPC deduction';await app.element('saveAdvice').onclick();assert.equal(app.run('allInvoices()[0].pending'),0);assert.equal(app.run('state.bank[0].status'),'matched');assert.equal(app.run('state.advice[0].type'),'EPC');
 });
 test('automatic round-off settles signed balances through ten rupees inclusive without changing the ledger',()=>{
@@ -767,4 +767,16 @@ test('DN edit preselects saved customer spelling and invoice despite case differ
   app.run("modal=(title,subtitle,body)=>captureDebitOptions(body);render=()=>{};closeModal=()=>{};showToast=()=>{};window.workspaceAPI=async(route,method,input)=>({state:JSON.parse(JSON.stringify(input.state)),revision:2});openDebit('DN-PREFILL');");assert.equal(app.element('dnCustomer').value,'Buyer');assert.equal(app.element('dnInvoice').value,'SAVED-INVOICE');assert.equal(app.element('dnInvoice').disabled,false);assert.equal(app.element('dnCustomerCode').value,'SAVED-CODE');assert.ok(app.element('dnInvoice').innerHTML.includes('OTHER-SAME-BUYER'));assert.ok(!app.element('dnInvoice').innerHTML.includes('FOREIGN-INVOICE'));
   app.element('dnCreditNote').value='CN-PREFILL';app.element('dnCreditAmount').value='100';await app.element('saveDebit').onclick();assert.equal(app.run('state.debitNotes[0].customer'),'Buyer');assert.equal(app.run('state.debitNotes[0].invoice'),'SAVED-INVOICE');assert.equal(app.run('state.debitNotes[0].customerCode'),'SAVED-CODE');assert.equal(app.run('state.debitNotes[0].creditNoteAmount'),100);
   app.run("openDebit('DN-PREFILL')");app.element('dnInvoice').value='OTHER-SAME-BUYER';app.element('dnInvoice').onchange();assert.equal(app.element('dnCustomer').value,'Buyer');assert.equal(app.element('dnInvoice').value,'OTHER-SAME-BUYER');app.element('dnCustomer').value='Other';app.element('dnCustomer').onchange();assert.equal(app.element('dnInvoice').value,'');assert.ok(!app.element('dnInvoice').innerHTML.includes('SAVED-INVOICE'));
+});
+
+
+test('signed advice reverses payments and deduction heads, recalculates invoices and bank pending and exports signs',async()=>{
+  const app=workspace();app.run(`showToast=()=>{};state.invoices=[{id:'I',customer:'Buyer',date:today,amount:2000}];state.returns=[];state.priceReturns=[];state.debitNotes=[];state.advice=[{id:'P',invoice:'I',customer:'Buyer',date:today,type:'Payment',amount:1000,description:'Original',utr:'U'}];state.bank=[{ref:'U',customer:'Buyer',date:today,amount:1000,status:'matched'}];openAdvice('U');`);
+  assert.equal(app.element('advUtr').value,'U');app.element('advInvoice').value='I';app.element('advAmount').value='-200';app.element('advDescription').value='Payment reversal';app.element('advAmount').oninput();assert.ok(app.element('adviceBatchSummary').textContent.includes('200'));await app.element('saveAdvice').onclick();
+  assert.equal(app.run('bankRows()[0].pendingToMatch'),200);assert.equal(app.run('bankRows()[0].allocatedAmount'),800);assert.equal(app.run('allInvoices()[0].pending'),1200);
+  for(const type of ['TDS','PPV','PQV','CCOGS','TaxD','EPC']){app.context.signedType=type;app.run(`state.advice.push(...adviceBatchRecords([{invoice:'I',type:signedType,amount:-20,description:'Reverse deduction'}],'U','NEG-'+signedType));`);}
+  assert.equal(app.run('allInvoices()[0].pending'),1320);assert.equal(app.run('bankRows()[0].allocatedAmount'),800);
+  assert.throws(()=>app.run(`adviceBatchRecords([{invoice:'I',type:'Payment',amount:201,description:'Too much'}],'U','BAD')`),/exceeds/);
+  for(const amount of [0,-0.001,-1e13]){app.context.badSignedAmount=amount;assert.throws(()=>app.run(`adviceBatchRecords([{invoice:'I',type:'Payment',amount:badSignedAmount,description:'Invalid'}],'U','BAD')`),/non-zero/);}
+  app.run(`exportReport('Payment Advice');`);assert.ok(app.context.exportedCSV.includes('-200'));
 });

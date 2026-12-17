@@ -14,7 +14,7 @@
       const allocatedCents=referenceCount===1?cents(valid.reduce((total,row)=>total+Number(row.amount),0)):0;
       const pendingCents=cents(receipt.amount)-allocatedCents;
       const blocked=referenceCount!==1||invalidAllocations>0;
-      const status=!blocked&&customer&&valid.length&&pendingCents===0?'matched':blocked||allocatedCents>0||receipt.status==='review'?'review':'unmatched';
+      const status=!blocked&&customer&&valid.length&&pendingCents===0?'matched':blocked||allocatedCents!==0||receipt.status==='review'?'review':'unmatched';
       const ids=[...new Set(valid.map(row=>row.id))],references=ids.join(', ');
       return {...receipt,originalIndex,status,advice:references.length<=1800?references:`${ids.length} payment allocations`,allocatedAmount:allocatedCents/100,pendingToMatch:pendingCents/100,allocationCount:valid.length,referenceCount,invalidAllocations};
     });

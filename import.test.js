@@ -214,9 +214,18 @@ test('signed debit notes import and validate for every type, while zero and inva
     for(const value of [0,-0.001,-1000000000001]){const invalid=structuredClone(input);invalid.rows[0][3]=value;assert.equal(prepareImport(invalid,current).canImport,false);}
     const negativeCN=structuredClone(input);negativeCN.rows[0][8]=-1;assert.equal(prepareImport(negativeCN,current).canImport,false);
   }
-  for(const collection of ['returns','priceReturns','advice']){const bad=structuredClone(current);bad[collection]=[{id:'NEG',customer:'Buyer',date:'2026-12-01',invoice:'I-SIGNED',amount:-1,type:collection==='advice'?'Payment':collection==='returns'?'Qty return':'Price return',utr:'U',description:'Test'}];assert.throws(()=>require('./lib/state').validateState(bad),/amount/);}
+  for(const collection of ['returns','priceReturns']){const bad=structuredClone(current);bad[collection]=[{id:'NEG',customer:'Buyer',date:'2026-12-01',invoice:'I-SIGNED',amount:-1,type:collection==='advice'?'Payment':collection==='returns'?'Qty return':'Price return',utr:'U',description:'Test'}];assert.throws(()=>require('./lib/state').validateState(bad),/amount/);}
 });
 
 test('negative debit-note support does not allow negative source invoice or bank receipt amounts',()=>{
   for(const collection of ['invoices','bank']){const state=emptyState();state[collection]=[{id:'I',ref:'U',customer:'Buyer',date:'2026-12-01',amount:-100}];assert.throws(()=>require('./lib/state').validateState(state),/amount/);}
+});
+
+
+test('payment advice imports accept signed amounts for all heads, preserve net cash and reject zero',()=>{
+  const current=emptyState();current.invoices=[{id:'I',customer:'Buyer',date:'2026-12-01',amount:2000}];current.bank=[{ref:'U',customer:'Buyer',date:'2026-12-01',amount:1000,status:'matched'}];current.advice=[{id:'P',customer:'Buyer',invoice:'I',date:'2026-12-01',type:'Payment',amount:1000,utr:'U',description:'Original'}];
+  const types=['Payment','TDS','PPV','PQV','CCOGS','TaxD','EPC'],input={type:'advice',mapping:{customer:0,invoice:1,type:2,amount:3,description:4,utr:5},rows:types.map(type=>['Buyer','I',type,-20,'Reversal '+type,'U']),startRow:2,dateFormat:'iso'};
+  const result=prepareImport(input,current);assert.equal(result.canImport,true,JSON.stringify(result.errors));assert.equal(result.counts.added,7);assert.equal(require('./finance').rows(result.state)[0].pendingToMatch,20);
+  for(const amount of [0,-0.001,-1e13]){const invalid=structuredClone(input);invalid.rows[0][3]=amount;assert.equal(prepareImport(invalid,current).canImport,false);}
+  assert.equal(prepareImport(input,result.state).counts.skipped,7);
 });
