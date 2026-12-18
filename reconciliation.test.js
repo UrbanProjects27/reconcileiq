@@ -37,7 +37,7 @@ test('TDS194Q debit notes appear under TDS, reduce invoice balance once and do n
   const initial=workspace().run('clone(seed)');initial.invoices=[{id:'I-TDSQ',customer:'Buyer',code:'C001',date:'2026-11-01',amount:1000}];initial.bank=[{ref:'UTR-TDSQ',customer:'Buyer',date:'2026-11-01',amount:875,status:'matched'}];initial.advice=[{id:'CASH',invoice:'I-TDSQ',customer:'Buyer',date:'2026-11-01',type:'Payment',amount:875,utr:'UTR-TDSQ',description:'Cash'},{id:'TDS-EXISTING',invoice:'I-TDSQ',customer:'Buyer',date:'2026-11-01',type:'TDS',amount:25,utr:'UTR-TDSQ',description:'TDS'}];initial.debitNotes=[];initial.returns=[];initial.priceReturns=[];
   const app=workspace(undefined,{state:initial,revision:1,user:{role:'editor'}});app.run(`modal=(title,subtitle,body)=>{window.tdsMarkup=body;};render=()=>{};closeModal=()=>{};showToast=()=>{};window.workspaceAPI=async(route,method,input)=>({state:JSON.parse(JSON.stringify(input.state)),revision:2});openDebit();`);assert.ok(app.run('window.tdsMarkup').includes('<option>TDS194Q</option>'));
   for(const [field,value] of [['Id','DN-TDSQ'],['Customer','Buyer'],['CustomerCode','C001'],['Date','2026-11-16'],['Invoice','I-TDSQ'],['Amount','100'],['Type','TDS194Q']])app.element('dn'+field).value=value;await app.element('saveDebit').onclick();assert.equal(app.run('state.debitNotes[0].type'),'TDS194Q');assert.equal(app.run('allInvoices()[0].TDS'),125);assert.equal(app.run('allInvoices()[0].pending'),0);assert.equal(app.run('allInvoices()[0].otherDebit'),0);assert.equal(app.run('bankRows()[0].pendingToMatch'),0);
-  app.run(`state.debitNotes[0].creditNoteNumber='CN-TDSQ';state.debitNotes[0].creditNoteAmount=20;`);assert.equal(app.run('allInvoices()[0].TDS'),105);assert.equal(app.run('allInvoices()[0].pending'),20);assert.equal(app.run('customerRows()[0].tds'),105);
+  app.run(`state.debitNotes[0].creditNoteNumber='CN-TDSQ';state.debitNotes[0].creditNoteAmount=20;`);assert.equal(app.run('allInvoices()[0].TDS'),105);assert.equal(app.run('allInvoices()[0].pending'),0);assert.equal(app.run('allInvoices()[0].autoRoundOff'),20);assert.equal(app.run('customerRows()[0].tds'),105);
   app.run(`exportReport('Invoice Outstanding');`);const csv=require('csv-parse/sync').parse(app.context.exportedCSV);assert.equal(csv[1][csv[0].indexOf('TDS')],'105');assert.equal(app.run('state.invoices[0].amount'),1000);
 });
 
@@ -478,11 +478,11 @@ test('matched receipts remain selectable for reversals while positive cash is ca
   app.element('advUtr').value='U';app.element('advUtr').onchange();app.element('advInvoice').value='I';app.element('advType').value='Payment';app.element('advType').onchange();assert.equal(app.element('advUtr').value,'U');assert.equal(app.element('advInvoice').value,'I');
   app.element('advType').value='EPC';app.element('advType').onchange();app.element('advUtr').value='U';app.element('advUtr').onchange();app.element('advInvoice').value='I';app.element('advAmount').value='100';app.element('advDescription').value='EPC deduction';await app.element('saveAdvice').onclick();assert.equal(app.run('allInvoices()[0].pending'),0);assert.equal(app.run('state.bank[0].status'),'matched');assert.equal(app.run('state.advice[0].type'),'EPC');
 });
-test('automatic round-off settles signed balances through ten rupees inclusive without changing the ledger',()=>{
+test('automatic round-off settles signed balances through fifty rupees inclusive without changing the ledger',()=>{
   const app=workspace();app.run(`state.invoices=[{id:'ROUND',customer:'Buyer',date:today,amount:1000,roundOff:0}];state.returns=[];state.priceReturns=[];state.advice=[{invoice:'ROUND',type:'Payment',amount:1000}];`);
-  for(const remainder of [-10.01,-10,-9.99,-0.01,0,0.01,9.99,10,10.01]){
+  for(const remainder of [-50.01,-50,-49.99,-10, -0.01,0,0.01,10,49.99,50,50.01]){
     app.context.testRemainder=remainder;app.run('state.advice[0].amount=1000-testRemainder');const invoice=app.run('allInvoices()[0]');
-    const shouldRound=Math.abs(remainder)<=10;assert.equal(invoice.pending,shouldRound?0:remainder);assert.equal(invoice.autoRoundOff,shouldRound?remainder:0);assert.equal(invoice.roundOff,shouldRound?remainder:0);assert.equal(invoice.status==='settled',shouldRound);assert.equal(app.run('state.invoices[0].roundOff'),0);
+    const shouldRound=Math.abs(remainder)<=50;assert.equal(invoice.pending,shouldRound?0:remainder);assert.equal(invoice.autoRoundOff,shouldRound?remainder:0);assert.equal(invoice.roundOff,shouldRound?remainder:0);assert.equal(invoice.status==='settled',shouldRound);assert.equal(app.run('state.invoices[0].roundOff'),0);
   }
   app.run('state.invoices[0].amount=100.3;state.advice[0].amount=90.3');assert.equal(app.run('allInvoices()[0].pending'),0);assert.equal(app.run('allInvoices()[0].autoRoundOff'),10);
 });
@@ -491,7 +491,7 @@ test('automatic round-off recomputes after returns and payments and appears in t
   assert.equal(app.run('allInvoices()[0].autoRoundOff'),8);assert.equal(app.run('allInvoices()[0].roundOff'),13);assert.equal(app.run('totals().pending'),0);assert.equal(app.run('customerRows()[0].pending'),0);
   app.run("showToast=()=>{};exportReport('Invoice Outstanding')");assert.ok(app.context.exportedCSV.includes('Manual Round Off,Automatic Round Off,Round Off'));assert.ok(app.context.exportedCSV.includes(',5,8,13,0,settled'));
   app.run("dashboardBrand='brand:a'");assert.equal(app.run('dashboardData().invoices[0].autoRoundOff'),6.4);assert.equal(app.run('totals(dashboardData().invoices).pending'),0);
-  app.run('state.advice[0].amount=950');assert.equal(app.run('allInvoices()[0].pending'),18);assert.equal(app.run('allInvoices()[0].autoRoundOff'),0);assert.equal(app.run('allInvoices()[0].roundOff'),5);
+  app.run('state.advice[0].amount=910');assert.equal(app.run('allInvoices()[0].pending'),58);assert.equal(app.run('allInvoices()[0].autoRoundOff'),0);assert.equal(app.run('allInvoices()[0].roundOff'),5);
   app.run('state.advice[0].amount=975');assert.equal(app.run('allInvoices()[0].autoRoundOff'),-7);assert.equal(app.run('allInvoices()[0].pending'),0);assert.equal(app.run('state.invoices[0].roundOff'),5);
   app.run('state.advice.forEach(row=>row.date=today)');const reloaded=workspace(JSON.parse(app.run('JSON.stringify(state)')));assert.equal(reloaded.run('allInvoices()[0].pending'),0);assert.equal(reloaded.run('allInvoices()[0].autoRoundOff'),-7);
 });
@@ -779,4 +779,11 @@ test('signed advice reverses payments and deduction heads, recalculates invoices
   assert.throws(()=>app.run(`adviceBatchRecords([{invoice:'I',type:'Payment',amount:201,description:'Too much'}],'U','BAD')`),/exceeds/);
   for(const amount of [0,-0.001,-1e13]){app.context.badSignedAmount=amount;assert.throws(()=>app.run(`adviceBatchRecords([{invoice:'I',type:'Payment',amount:badSignedAmount,description:'Invalid'}],'U','BAD')`),/non-zero/);}
   app.run(`exportReport('Payment Advice');`);assert.ok(app.context.exportedCSV.includes('-200'));
+});
+
+
+test('old saved invoices and opening balances use fifty-rupee round-off without rewriting source or bank balances',()=>{
+  const saved=workspace().run('clone(state)');saved.invoices=[{id:'OLD',customer:'Buyer',date:'2025-01-01',amount:1000,roundOff:5},{id:'OLD-OB',customer:'Buyer',recordType:'openingBalance',date:'2025-01-01',openingDueDate:'2024-12-01',amount:1000}];saved.advice=[{id:'P',customer:'Buyer',invoice:'OLD',date:'2025-01-02',type:'Payment',amount:960,utr:'U',description:'Earlier payment'},{id:'Q',customer:'Buyer',invoice:'OLD-OB',date:'2025-01-02',type:'Payment',amount:1050,utr:'V',description:'Earlier payment'}];saved.bank=[{ref:'U',customer:'Buyer',date:'2025-01-02',amount:1000,status:'review'},{ref:'V',customer:'Buyer',date:'2025-01-02',amount:1100,status:'review'}];saved.returns=[];saved.priceReturns=[];saved.debitNotes=[];
+  const before=JSON.stringify(saved),app=workspace(saved);assert.equal(app.run('allInvoices()[0].autoRoundOff'),35);assert.equal(app.run('allInvoices()[1].autoRoundOff'),-50);assert.equal(app.run('allInvoices().every(row=>row.status==="settled"&&row.pending===0)'),true);assert.equal(app.run('totals().pending'),0);assert.equal(app.run('customerRows()[0].pending'),0);assert.equal(app.run('bankRows()[0].pendingToMatch'),40);assert.equal(app.run('bankRows()[1].pendingToMatch'),50);assert.equal(JSON.stringify(saved),before);assert.equal(app.run('state.invoices[0].roundOff'),5);
+  app.run("showToast=()=>{};exportReport('Invoice Outstanding')");const csv=require('csv-parse/sync').parse(app.context.exportedCSV);assert.equal(csv[1][csv[0].indexOf('Automatic Round Off')],'35');assert.equal(csv[2][csv[0].indexOf('Automatic Round Off')],'-50');
 });
